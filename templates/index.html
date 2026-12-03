@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ {'koleksi':'Koleksi','transaksi':'Transaksi','anggota':'Anggota','pendapatan':'Pendapatan'}[section] }} · Kancana Library</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro thumbnail(book) %}
+<div class="cover art-{{ book.color }}">
+  {% if book.cover %}<img src="{{ url_for('cover', book_id=book.id) }}" alt="Sampul {{ book.title }}" loading="lazy">
+  {% else %}<div class="illustration"><span aria-hidden="true">{{ book.art }}</span><strong>{{ book.title }}</strong><small>{{ book.author }}</small></div>{% endif %}
+</div>
+{% endmacro %}
+{% macro book_form(book=none) %}
+<form method="post" action="{{ url_for('save_book') }}" enctype="multipart/form-data" class="fields">
+{{ token() }}
+{% if book %}<input type="hidden" name="book" value="{{ book.id }}">{% endif %}
+<label>Judul<input name="title" value="{{ book.title if book else '' }}" maxlength="120" required></label>
+<label>Penulis<input name="author" value="{{ book.author if book else '' }}" maxlength="120" required></label>
+<label>Kategori<input name="category" value="{{ book.category if book else '' }}" list="categories" maxlength="60" required></label>
+<div class="pair">
+<label>Jumlah eksemplar<input type="number" name="copies" min="1" max="10000" value="{{ book.copies if book else 1 }}" required></label>
+<label>Tarif pinjam (Rp)<input type="number" name="fee" min="0" max="1000000000" value="{{ book.fee if book else 0 }}" required></label>
+</div>
+<label>Sampul <small>PNG, JPG, atau WebP · maks. 3 MB</small><input type="file" name="cover" accept="image/png,image/jpeg,image/webp"></label>
+<button class="primary">Simpan buku</button>
+</form>
+{% endmacro %}
+<aside class="sidebar">
+  <a class="brand" href="{{ url_for('index') }}"><span class="logo" aria-hidden="true">📖</span><span>Kancana <strong>Library</strong></span></a>
+  <nav aria-label="Menu utama">
+    {% for key, icon, label in [('koleksi','▤','Koleksi buku'),('transaksi','⇄','Transaksi'),('anggota','♙','Anggota'),('pendapatan','◴','Pendapatan')] %}
+    <a href="{{ url_for('index', tab=key) }}" {% if key==section %}aria-current="page"{% endif %}><span aria-hidden="true">{{ icon }}</span>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="sidebar-foot">Ruang petugas <span>Alpha</span></div>
+</aside>
+<main>
+  <header class="page-head">
+    <div><h1>{{ {'koleksi':'Koleksi buku','transaksi':'Transaksi','anggota':'Anggota','pendapatan':'Pendapatan'}[section] }}</h1>
+    <p>{{ {'koleksi':'Kelola koleksi dan ketersediaan buku anak.', 'transaksi':'Pantau durasi pinjam, jatuh tempo, dan pembayaran.', 'anggota':'Kelola data anggota untuk pencatatan transaksi.', 'pendapatan':'Lihat pembayaran yang sudah diterima.'}[section] }}</p></div>
+    <div class="actions">
+      {% if section == 'koleksi' %}<button class="secondary" data-open="new-book">＋ Tambah buku</button>{% endif %}
+      {% if section in ['koleksi','transaksi'] %}<button class="primary" data-open="new-loan">＋ Peminjaman</button>{% endif %}
+      {% if section == 'anggota' %}<button class="primary" data-open="new-member">＋ Tambah anggota</button>{% endif %}
+    </div>
+  </header>
+  {% for kind, message in get_flashed_messages(with_categories=true) %}<p class="flash {{ kind }}" role="status">{{ message }}</p>{% endfor %}
+  {% if section in ['koleksi','transaksi'] %}
+  <section class="stats" aria-label="Ringkasan perpustakaan">
+    <div><span class="metric-icon lavender" aria-hidden="true">▤</span><div><span>Judul buku</span><strong>{{ books|length }}</strong></div></div>
+    <div><span class="metric-icon mint" aria-hidden="true">⇄</span><div><span>Sedang dipinjam</span><strong>{{ active }}</strong></div></div>
+    <div><span class="metric-icon peach" aria-hidden="true">◷</span><div><span>Terlambat</span><strong>{{ late }}</strong></div></div>
+    <div><span class="metric-icon butter" aria-hidden="true">◴</span><div><span>Pendapatan bulan ini</span><strong>{{ monthly_revenue|rupiah }}</strong></div></div>
+  </section>
+  {% endif %}
+  {% if section == 'koleksi' %}
+  <section class="panel">
+    <div class="toolbar">
+      <form method="get" class="filters" role="search">
+        <input type="hidden" name="view" value="{{ view }}">
+        <input type="search" name="q" value="{{ query }}" placeholder="Cari judul atau penulis…" aria-label="Cari buku">
+        <select name="kategori" aria-label="Kategori"><option value="">Semua kategori</option>{% for value in categories %}<option {% if value == category %}selected{% endif %}>{{ value }}</option>{% endfor %}</select>
+        <button class="secondary">Cari</button>
+      </form>
+      <div class="toggle" aria-label="Tampilan koleksi">
+        <a {% if view=='grid' %}aria-current="true"{% endif %} href="{{ url_for('index', q=query, kategori=category, view='grid') }}">▦ Sampul</a>
+        <a {% if view=='list' %}aria-current="true"{% endif %} href="{{ url_for('index', q=query, kategori=category, view='list') }}">☰ Daftar</a>
+      </div>
+    </div>
+    {% if not shown %}<p class="empty">{{ 'Buku tidak ditemukan.' if books else 'Tambahkan buku pertama untuk memulai.' }}</p>
+    {% elif view == 'grid' %}
+    <div class="book-grid">
+      {% for book in shown %}
+      <article class="book-card">
+        {{ thumbnail(book) }}
+        <div class="book-body"><span class="category">{{ book.category }}</span><h2>{{ book.title }}</h2><p>{{ book.author }}</p>
+        <div class="book-details"><span class="pill {{ 'green' if book.available else 'orange' }}">{{ book.available }}/{{ book.copies }} tersedia</span><strong>{{ book.fee|rupiah }}</strong></div>
+        <button class="text-button" data-open="book-{{ book.id }}">Edit buku</button></div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="table-wrap"><table><thead><tr><th>Buku</th><th>Kategori</th><th>Tersedia</th><th>Tarif</th><th>Aksi</th></tr></thead><tbody>
+    {% for book in shown %}<tr><td><div class="list-book">{{ thumbnail(book) }}<div><strong>{{ book.title }}</strong><small>{{ book.author }}</small></div></div></td><td>{{ book.category }}</td><td>{{ book.available }}/{{ book.copies }}</td><td>{{ book.fee|rupiah }}</td><td><button class="text-button" data-open="book-{{ book.id }}">Edit buku</button></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% endif %}
+  </section>
+  <datalist id="categories">{% for value in categories %}<option value="{{ value }}">{% endfor %}</datalist>
+  <dialog id="new-book"><div class="dialog-head"><h2>Tambah buku</h2><button type="button" data-close aria-label="Tutup">×</button></div>{{ book_form() }}</dialog>
+  {% for book in shown %}<dialog id="book-{{ book.id }}"><div class="dialog-head"><h2>Edit buku</h2><button type="button" data-close aria-label="Tutup">×</button></div>{{ book_form(book) }}</dialog>{% endfor %}
+  {% elif section == 'transaksi' %}
+  <section class="panel"><div class="panel-head"><h2>Riwayat peminjaman</h2></div>
+    {% if loans %}
+    <div class="table-wrap"><table><thead><tr><th>Buku dan anggota</th><th>Tanggal pinjam</th><th>Jatuh tempo</th><th>Durasi</th><th>Status</th><th>Tarif</th><th>Aksi</th></tr></thead><tbody>
+    {% for loan in loans %}<tr>
+      <td><strong>{{ loan.title }}</strong><small>{{ loan.name }}</small></td><td>{{ loan.started|tanggal }}</td><td>{{ loan.due|tanggal }}</td><td>{{ loan.duration }} hari</td>
+      <td><span class="pill {{ 'orange' if loan.late else 'green' if loan.returned else 'lavender' }}">{{ 'Kembali' if loan.returned else 'Terlambat' if loan.late else 'Dipinjam' }}</span>{% if loan.returned %}<small>{{ loan.returned|tanggal }}</small>{% endif %}</td>
+      <td>{{ loan.fee|rupiah }}<small>{{ 'Lunas' if loan.paid_on else 'Belum dibayar' if loan.fee else 'Gratis' }}</small></td>
+      <td><div class="row-actions">
+      {% if not loan.returned %}<form method="post" action="{{ url_for('update_loan', loan_id=loan.id, action='kembalikan') }}">{{ token() }}<button class="secondary">Kembalikan</button></form>{% endif %}
+      {% if not loan.paid_on and loan.fee %}<form method="post" action="{{ url_for('update_loan', loan_id=loan.id, action='bayar') }}">{{ token() }}<button class="text-button">Catat bayar</button></form>{% endif %}
+      </div></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="empty">Belum ada transaksi peminjaman.</p>{% endif %}
+  </section>
+  {% elif section == 'anggota' %}
+  <section class="panel"><div class="panel-head"><h2>Daftar anggota</h2></div>
+    {% if members %}<div class="table-wrap"><table><thead><tr><th>Nama</th><th>Kontak</th></tr></thead><tbody>{% for member in members %}<tr><td><strong>{{ member.name }}</strong></td><td>{{ member.contact or '—' }}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}<p class="empty">Belum ada anggota. Tambahkan anggota untuk mencatat peminjaman.</p>{% endif %}
+  </section>
+  <dialog id="new-member"><div class="dialog-head"><h2>Tambah anggota</h2><button type="button" data-close aria-label="Tutup">×</button></div>
+    <form method="post" action="{{ url_for('add_member') }}" class="fields">{{ token() }}
+      <label>Nama anggota<input name="name" maxlength="120" required></label>
+      <label>Kontak orang tua atau wali <small>Opsional</small><input name="contact" maxlength="100"></label>
+      <button class="primary">Simpan anggota</button>
+    </form>
+  </dialog>
+  {% elif section == 'pendapatan' %}
+  <section class="panel"><div class="panel-head revenue">
+    <div><span>Total pembayaran diterima</span><h2>{{ revenue|rupiah }}</h2></div>
+    <form method="get" class="filters"><input type="hidden" name="tab" value="pendapatan"><label>Bulan<input type="month" name="bulan" value="{{ month }}" required></label><button class="secondary">Tampilkan</button></form>
+  </div>
+  {% if receipts %}<div class="table-wrap"><table><thead><tr><th>Tanggal bayar</th><th>Buku</th><th>Anggota</th><th>Jumlah</th></tr></thead><tbody>{% for loan in receipts|sort(attribute='paid_on', reverse=true) %}<tr><td>{{ loan.paid_on|tanggal }}</td><td>{{ loan.title }}</td><td>{{ loan.name }}</td><td><strong>{{ loan.fee|rupiah }}</strong></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="empty">Belum ada pembayaran tercatat pada bulan ini.</p>{% endif %}</section>
+  {% endif %}
+  {% if section in ['koleksi','transaksi'] %}
+  <dialog id="new-loan"><div class="dialog-head"><h2>Catat peminjaman</h2><button type="button" data-close aria-label="Tutup">×</button></div>
+  {% set available = books|selectattr('available')|list %}
+  {% if available and members %}
+  <form method="post" action="{{ url_for('add_loan') }}" class="fields" id="loan-form">{{ token() }}
+    <label>Anggota<select name="member" required><option value="">Pilih anggota</option>{% for member in members %}<option value="{{ member.id }}">{{ member.name }} · #{{ member.id }}</option>{% endfor %}</select></label>
+    <label>Buku<select name="book" required><option value="">Pilih buku</option>{% for book in available %}<option value="{{ book.id }}" data-fee="{{ book.fee }}">{{ book.title }} · {{ book.available }} tersedia</option>{% endfor %}</select></label>
+    <div class="pair"><label>Jatuh tempo<input name="due" type="date" value="{{ due_default }}" min="{{ today }}" required></label>
+    <label>Tarif transaksi (Rp)<input name="fee" type="number" min="0" max="1000000000" required></label></div>
+    <label class="checkbox"><input name="paid" type="checkbox" value="1"> Pembayaran sudah diterima</label>
+    <button class="primary">Simpan peminjaman</button>
+  </form>
+  {% else %}
+  {% if not members %}<p>Tambahkan anggota sebelum mencatat peminjaman. <a href="{{ url_for('index', tab='anggota') }}">Buka Anggota</a></p>{% endif %}
+  {% if not available %}<p>Siapkan minimal satu buku yang tersedia. <a href="{{ url_for('index') }}">Buka Koleksi</a></p>{% endif %}
+  {% endif %}
+  </dialog>
+  {% endif %}
+</main>
+</body>
+</html>
